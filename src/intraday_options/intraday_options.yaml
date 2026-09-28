@@ -1,0 +1,101 @@
+# Editable paper-alert configuration. Fractions: 0.01 = 1%. Secrets belong in environment variables.
+symbols: [SPY, AAPL, MSFT, NVDA]
+account_size: 5_000
+risk_fraction: 0.01
+max_risk_fraction: 0.01
+max_open_risk: 0.04
+bar_seconds: 60
+profile: moderate
+preference: both
+time_stop_minutes: 20
+max_positions: 5
+max_sector: 2
+max_direction: 3
+daily_loss_R: 3
+stale_seconds: 60
+allow_extended: false
+allow_event_trades: false
+allow_zero_dte: false
+swing_style: false
+allow_near_expiry_carry: false
+premium_loss_cap: 0.45
+commission: 0.65
+slippage_half_spreads: 1.0
+target_R: 2.0
+partial_R: 1.5
+partial_fraction: 0.5
+trail_R: 1.5
+trail_atr: 1.5
+min_dte: 2
+max_dte: 45
+delta_min: 0.55
+delta_max: 0.7
+min_oi: 500
+min_option_volume: 100
+max_spread_fraction: 0.1
+cheap_max_spread: 0.1
+iv_history_days: 252
+min_iv_history: 60
+long_iv_rank_max: 40
+credit_iv_rank_min: 50
+credit_overlay: false
+risk_free_rate: null
+dividend_yields: {}
+sectors: {}
+quote_cache_seconds: 900
+market_max_age_seconds: 1200
+warmup_sessions: 5
+warmup_max_pages: 250
+# Signals-only runner: daily/intraday history is retrieved through yfinance;
+# Finnhub is the only live feed. No broker credentials are used.
+history_provider: yfinance
+finnhub_symbol_limit: 50
+# Paths resolve from the project root when project_sources.enabled is true.
+# prepare-data creates these; absent fields stay DATA MISSING.
+events_file: data/intraday_options/inputs/events.json
+market_file: data/intraday_options/inputs/market.json
+history_file: data/intraday_options/inputs/history.json
+data_dir: data/intraday_options/run
+project_sources:
+  enabled: true
+  root: null  # Auto-detect this repository, regardless of the working directory.
+  refresh_daily: true  # Reuse MarketDataService; 2y Yahoo history each ET date.
+  refresh_earnings: true  # Existing Finnhub method, when its key is configured.
+  daily_price_basis: adjusted  # Matches trading.market_data auto_adjust=True.
+  daily_dirs: [data/raw, data/processed]
+  report_root: data/reports/sp500_swing
+  universe_file: data/universe/sp500_current.csv
+telegram: false
+# Interactive terminal only: bullish CALL/bull-put signals green; bearish
+# PUT/bear-call signals red. CSV, SQLite, Telegram and replay remain plain text.
+console_color: true
+# Official Facebook Page -> recipient PSID only. No personal-account login.
+messenger: false
+messenger_api_version: null  # Set the supported vN.N version from your Meta app.
+messenger_window_file: data/intraday_options/messenger-window.json
+messenger_alert_ttl_seconds: 120
+# Secrets/IDs: MESSENGER_PAGE_ACCESS_TOKEN, MESSENGER_PAGE_ID,
+# MESSENGER_RECIPIENT_PSID. See `docs` for the verified inbound-window record.
+strategies:
+  ORB:
+    enabled: true
+    cooldown_seconds: 600
+    max_per_day: 2
+    relvol: 1.3
+  TrendPullback:
+    enabled: true
+    cooldown_seconds: 600
+    max_per_day: 3
+    relvol: 1.0
+  VWAPMeanReversion:
+    enabled: true
+    cooldown_seconds: 600
+    max_per_day: 2
+    extension_atr: 2
+    adx_max: 20
+  SqueezeBreakout:
+    enabled: true
+    cooldown_seconds: 600
+    max_per_day: 2
+    relvol: 1.3
+    range_bars: 20
