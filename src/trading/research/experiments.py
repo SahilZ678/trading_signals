@@ -50,10 +50,16 @@ BOLLINGER_SQUEEZE_V1 = StrategyExperimentConfig(
     ranking_weights=CONFIRMED_BREAKOUT_V1.ranking_weights,
 )
 
+INVERSE_HEAD_SHOULDERS_V1 = StrategyExperimentConfig(
+    "inverse_head_shoulders_v1", "INVERSE_HEAD_SHOULDERS", "CONFIRMED_NECKLINE_BREAKOUT",
+    "NEXT_SESSION_CAPPED_BUY_STOP", "ATR_TRAIL_MEASURED_MOVE_TIME_20",
+    ranking_weights=CONFIRMED_BREAKOUT_V1.ranking_weights,
+)
+
 EXPERIMENTS = {
     item.strategy_id: item for item in (
         CONFIRMED_BREAKOUT_V1, BREAKOUT_READY_V1, TREND_PULLBACK_V1,
-        BOLLINGER_SQUEEZE_V1,
+        BOLLINGER_SQUEEZE_V1, INVERSE_HEAD_SHOULDERS_V1,
     )
 }
 

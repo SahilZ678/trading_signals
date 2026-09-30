@@ -12,6 +12,9 @@ class ScannerConfig(PreviousScannerConfig):
     max_portfolio_risk: float = 0.05
     commission_per_order: float = 0.0
     slippage_fraction: float = 0.0005
+    # A daily swing entry must resolve by the intended horizon. Positions
+    # imported without an actual fill still begin tracking only when observed.
+    enforce_max_sessions_since_first_tracking: bool = True
     # Research hypotheses, not validated win-rate claims.
     breakout_ready_max_distance_atr: float = 1.0
     squeeze_percentile_lookback: int = 126
@@ -65,3 +68,22 @@ class ScannerConfig(PreviousScannerConfig):
     consolidation_target_r_multiple: float = 1.60
     consolidation_near_miss_top_n: int = 25
     consolidation_near_miss_min_passes: int = 3
+
+    # Independent inverse head-and-shoulders research strategy (daily bars).
+    ihs_top_n: int = 10
+    ihs_pivot_sessions: int = 2
+    ihs_min_pattern_sessions: int = 12
+    ihs_max_pattern_sessions: int = 60
+    ihs_max_breakout_wait_sessions: int = 15
+    ihs_shoulder_price_tolerance: float = 0.25  # fraction of head-to-neck height
+    ihs_shoulder_time_ratio: float = 2.0
+    ihs_min_head_depth_atr: float = 0.5
+    ihs_min_height_atr_per_session: float = 0.05
+    ihs_prior_decline_sessions: int = 10
+    ihs_min_prior_decline_atr: float = 1.0
+    ihs_right_volume_ratio: float = 0.90
+    ihs_breakout_volume_multiple: float = 1.50
+    ihs_max_distance_from_year_high: float = 0.15
+    ihs_shoulder_preference: str = "either"  # either, right_higher, left_higher
+    ihs_stop_location: str = "right_shoulder"  # right_shoulder or head
+    ihs_stop_buffer_atr: float = 0.10

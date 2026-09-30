@@ -119,9 +119,10 @@ def test_all_registered_strategies_compare_with_sector_context(tmp_path):
         {"A": frame, "SPY": frame, "XLK": frame}, scanner.strategies,
         MultiStrategyBacktester(), {"test": (str(dates[0].date()), str(dates[-1].date()))},
         sectors={"A": "Information Technology"}, tickers=["A"])
-    assert len(stocks) == len(scanner.strategies) == 8
+    assert len(stocks) == len(scanner.strategies) == 9
     assert set(stocks.ticker) == {"A"}  # Sector ETF is context, not another account.
     assert "CONSOLIDATION_BREAKOUT" in set(summary.strategy)
+    assert "INVERSE_HEAD_SHOULDERS" in set(summary.strategy)
     coverage = pd.read_csv(tmp_path / "data_coverage.csv")
     assert coverage.iloc[0].sector_context_bars > 0
 

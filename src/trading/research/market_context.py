@@ -16,6 +16,12 @@ def align_market_context(frame, benchmark, sector=None):
     """Exact-date joins; missing sector bars stay unknown, never forward filled."""
     result = frame.copy()
     result["spy_return20"] = benchmark["return20"].reindex(result.index)
+    # Exact-date broad-market regime for reversal strategies. Missing history
+    # remains unknown so the strategy cannot assume a bullish benchmark.
+    for source in ("Close", "sma200"):
+        result[f"spy_{source.lower()}"] = benchmark.get(
+            source, pd.Series(np.nan, index=benchmark.index)
+        ).reindex(result.index)
     for destination, source in (("sector_etf_close", "Close"),
                                 ("sector_etf_sma50", "sma50")):
         result[destination] = (sector[source].reindex(result.index)

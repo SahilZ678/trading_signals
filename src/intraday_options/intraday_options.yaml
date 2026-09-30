@@ -1,5 +1,5 @@
 # Editable paper-alert configuration. Fractions: 0.01 = 1%. Secrets belong in environment variables.
-symbols: [SPY, AAPL, MSFT, NVDA]
+symbols: [META, AAPL, MSFT, NVDA, AVGO, MU,ORCL, GOOGL,AMZN,AMD,INTC,TSLA]
 account_size: 5_000
 risk_fraction: 0.01
 max_risk_fraction: 0.01

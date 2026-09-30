@@ -656,8 +656,18 @@ class Store:
                              'CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT);')
         old = self.db.execute("SELECT value FROM metadata WHERE key='config'").fetchone()
         if old and old[0] != fingerprint:
-            raise ValueError('Config/mode differs from saved session; use a new data_dir or restore original config')
-        self.db.execute("INSERT OR IGNORE INTO metadata VALUES ('config',?)", (fingerprint,))
+            state_row = self.db.execute('SELECT body FROM state WHERE id=1').fetchone()
+            positions = json.loads(state_row[0]).get('positions', []) if state_row else []
+            if positions:
+                self.db.close()
+                raise ValueError('Material config/mode differs from saved session with open positions; restore the original config or use a separate data_dir')
+            # No position can be affected. Keep the complete audit trail but
+            # advance the checkpoint so a normal stop/start or a cosmetic
+            # configuration edit does not strand the session.
+            self.db.execute("UPDATE metadata SET value=? WHERE key='config'", (fingerprint,))
+            self.db.execute("INSERT OR REPLACE INTO metadata VALUES ('config_migrated_at',?)", (iso(dt.datetime.now(UTC)),))
+        else:
+            self.db.execute("INSERT OR IGNORE INTO metadata VALUES ('config',?)", (fingerprint,))
         self.db.commit()
         self.quiet = quiet
         self.console_color = console_color
@@ -1278,6 +1288,28 @@ def existing_scanner(c, now):
         sys.dont_write_bytecode = old_bytecode
 
 
+def close_scanner(scanner):
+    """Release optional resources exposed by whichever scanner version exists.
+
+    The project's scanner has changed across revisions: some versions own a
+    requests session and/or logging handlers, while others own neither.
+    Cleanup must never stop live signal startup.
+    """
+    closer = getattr(getattr(scanner, 'http', None), 'close', None)
+    if callable(closer):
+        try:
+            closer()
+        except Exception:
+            pass
+    logger = getattr(scanner, 'log', None)
+    for handler in list(getattr(logger, 'handlers', ())):
+        try:
+            logger.removeHandler(handler)
+            handler.close()
+        except Exception:
+            pass
+
+
 def prepare_project_inputs(c, now, refresh=False, sessions=None):
     """Build three input files; missing evidence remains explicitly missing.
 
@@ -1420,10 +1452,7 @@ def prepare_project_inputs(c, now, refresh=False, sessions=None):
         except Exception as exc:
             errors.append('Earnings refresh failed: ' + safe_error(exc))
     if scanner:
-        scanner.http.close()
-        for handler in list(scanner.log.handlers):
-            scanner.log.removeHandler(handler)
-            handler.close()
+        close_scanner(scanner)
     calendar['prepared_at'] = iso(now)
     calendar['coverage_note'] = 'Imported positive earnings dates only. Missing/NOT_LISTED_VERIFY_IR is not verified no-event coverage. Ex-dividend and macro coverage must be supplied.'
     calendar.setdefault('coverage', {})
@@ -1765,6 +1794,23 @@ def remember_iv(engine, symbol, quotes, now):
         write_json(engine.store.directory / 'iv-history.json', engine.iv_history)
 
 
+def live_session_fingerprint(c):
+    """Fingerprint behavior that can affect an active paper position.
+
+    Alert destinations, console colour, cache locations, sources and input-file
+    paths do not alter a saved position's underlying stop/target. Excluding them
+    permits an ordinary restart after those operational settings change.
+    """
+    operational = {'data_dir', 'console_color', 'telegram', 'messenger',
+                   'messenger_api_version', 'messenger_window_file',
+                   'messenger_alert_ttl_seconds', 'events_file', 'market_file',
+                   'history_file', 'project_sources', 'history_provider',
+                   'finnhub_symbol_limit', 'quote_cache_seconds',
+                   'market_max_age_seconds'}
+    material = {key: value for key, value in c.items() if key not in operational}
+    return hashlib.sha256(json.dumps({'mode': 'live-paper', 'config': material}, sort_keys=True).encode()).hexdigest()
+
+
 def run_live(c):
     if not os.getenv('FINNHUB_API_KEY'):
         raise ValueError('Set FINNHUB_API_KEY in the environment')
@@ -1775,7 +1821,7 @@ def run_live(c):
     if c['messenger']:
         MessengerOutbox(c, threading.Event()).credentials()
     sessions = Sessions()
-    fingerprint = hashlib.sha256(json.dumps({'mode': 'live-paper', 'config': c}, sort_keys=True).encode()).hexdigest()
+    fingerprint = live_session_fingerprint(c)
     store = Store(c['data_dir'], fingerprint, console_color=c['console_color'])
     engine = Engine(c, sessions, store)
     # Reset the startup grace period on every process start, even after a state
@@ -2528,6 +2574,36 @@ class TestCore(unittest.TestCase):
         self.assertEqual(len(restored.state['positions']), 1)
         self.assertIn('BLOCKED', restored.gate('SYNTH', self.now))
 
+    def test_empty_session_accepts_new_checkpoint_on_restart(self):
+        directory = Path(self.temp.name) / 'empty-restart'
+        first = Store(directory, 'before', quiet=True)
+        first.commit({'positions': [], 'day': '2026-09-28'})
+        first.db.close()
+        restarted = Store(directory, 'after', quiet=True)
+        self.assertEqual(restarted.load()['positions'], [])
+        self.assertEqual(restarted.db.execute("SELECT value FROM metadata WHERE key='config'").fetchone()[0], 'after')
+        self.assertIsNotNone(restarted.db.execute("SELECT value FROM metadata WHERE key='config_migrated_at'").fetchone())
+        restarted.db.close()
+
+    def test_open_position_rejects_material_checkpoint_change(self):
+        directory = Path(self.temp.name) / 'active-restart'
+        first = Store(directory, 'before', quiet=True)
+        first.commit({'positions': [{'symbol': 'SYNTH'}], 'day': '2026-09-28'})
+        first.db.close()
+        with self.assertRaisesRegex(ValueError, 'with open positions'):
+            Store(directory, 'after', quiet=True)
+
+    def test_live_fingerprint_ignores_operational_settings(self):
+        baseline = live_session_fingerprint(self.c)
+        operational = copy.deepcopy(self.c)
+        operational.update(data_dir='/tmp/another-run', console_color=False, telegram=True,
+                           history_provider='yfinance', quote_cache_seconds=30)
+        operational['project_sources']['root'] = '/tmp/another-project'
+        self.assertEqual(live_session_fingerprint(operational), baseline)
+        material = copy.deepcopy(self.c)
+        material['risk_fraction'] /= 2
+        self.assertNotEqual(live_session_fingerprint(material), baseline)
+
     def test_daily_context_no_lookahead(self):
         rows = []
         start = dt.date(2025, 6, 1)
@@ -2682,6 +2758,19 @@ class TestCore(unittest.TestCase):
         self.assertIn('vix_front', result['market_missing'])
         self.assertEqual(load_json(c['events_file'])['coverage'], {})
         self.assertEqual(result['intraday_bars'], 0)
+
+    def test_scanner_cleanup_allows_versions_without_http(self):
+        class ScannerWithoutHttp:
+            pass
+        close_scanner(ScannerWithoutHttp())
+        closed = []
+        class Session:
+            def close(self):
+                closed.append(True)
+        class ScannerWithHttp:
+            http = Session()
+        close_scanner(ScannerWithHttp())
+        self.assertEqual(closed, [True])
 
     def test_project_preserves_volatility_timestamp_and_calendar(self):
         c = self.project_config()

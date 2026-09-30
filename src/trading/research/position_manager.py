@@ -10,7 +10,8 @@ class PositionManager:
         return self.scanner.load_holdings()
 
     def review(self, positions: pd.DataFrame, history: dict,
-               earnings: dict, earnings_available: bool) -> pd.DataFrame:
+               earnings: dict, earnings_available: bool,
+               position_facts: dict | None = None) -> pd.DataFrame:
         return self.scanner.review_holdings(
-            positions, history, earnings, earnings_available
+            positions, history, earnings, earnings_available, position_facts
         )

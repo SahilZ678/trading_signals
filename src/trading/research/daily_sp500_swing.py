@@ -27,6 +27,8 @@ from trading.research.candidate_selector import (
 from trading.research.downside_analyzer import DownsideAnalyzer
 from trading.research.position_manager import PositionManager
 from trading.research.report_writer import ReportWriter
+from trading.research.ledger import PaperLedger, PositionLedger
+from trading.research.candidate_analysis import analyse_candidates
 from trading.strategies.base import StrategySignal
 from trading.strategies.breakout import BreakoutStrategy
 from trading.strategies.breakout_ready import BreakoutReadyStrategy
@@ -36,6 +38,7 @@ from trading.strategies.bollinger_breakout import BollingerBreakoutStrategy
 from trading.strategies.macd_stochastic import MACDStochasticStrategy
 from trading.strategies.ema20_reversion import Ema20ReversionStrategy
 from trading.strategies.consolidation_breakout import ConsolidationBreakoutStrategy
+from trading.strategies.inverse_head_shoulders import InverseHeadShouldersStrategy
 
 
 
@@ -53,6 +56,8 @@ class SP500SwingScanner(LegacyScanner):
         self.downside_analyzer = DownsideAnalyzer(self.cfg)
         self.position_manager = PositionManager(self)
         self.report_writer = ReportWriter(self.cfg, self.log)
+        self.position_ledger = PositionLedger(self.cfg)
+        self.paper_ledger = PaperLedger(self.cfg)
         self.strategies = [
             BreakoutStrategy(self.cfg),
             BreakoutReadyStrategy(self.cfg),
@@ -62,6 +67,7 @@ class SP500SwingScanner(LegacyScanner):
             MACDStochasticStrategy(self.cfg),
             Ema20ReversionStrategy(self.cfg),
             ConsolidationBreakoutStrategy(self.cfg),
+            InverseHeadShouldersStrategy(self.cfg),
         ]
 
     comparable_technical_score = staticmethod(technical_score)
@@ -289,6 +295,11 @@ class SP500SwingScanner(LegacyScanner):
                 else:
                     signal_row["entry_extension_atr"] = None
                     signal_row["extension_flags"] = ""
+                if signal.strategy == InverseHeadShouldersStrategy.name:
+                    signal_row.update({
+                        key: diagnostics[key]
+                        for key in InverseHeadShouldersStrategy.diagnostic_columns
+                    })
                 if signal.strategy == Ema20ReversionStrategy.name:
                     prior_high = last["prior_20d_high"]
                     signal_row.update({
@@ -394,6 +405,15 @@ class SP500SwingScanner(LegacyScanner):
                 plans_by_signal[(
                     raw["ticker"], raw["strategy"], raw["signal_date"],
                 )] = plan
+
+        inverse_head_shoulders = sorted(
+            [{**plan, "status": "WATCHLIST_VERIFY_QUOTES_AND_IR"}
+             for plan in all_plans
+             if plan["strategy"] == InverseHeadShouldersStrategy.name],
+            key=lambda row: (row["signal_score"], row["technical_score"],
+                             row["avg_dollar_volume"]),
+            reverse=True,
+        )[:self.cfg.ihs_top_n]
 
         ema20_reversions = []
         for raw in all_signals:
@@ -502,9 +522,12 @@ class SP500SwingScanner(LegacyScanner):
                 shortlisted_plans.append({**rich, **plan})
             if i % 5 == 0 or i == len(shortlist):
                 self.log.info("Breakout enrichment | %d/%d", i, len(shortlist))
-        self.log.info("[7/8] Reviewing holdings before reserving new trade budgets")
+        self.log.info("[7/8] Reconciling paper outcomes and reviewing holdings")
+        position_ledger = self.position_ledger.sync(positions, self.market_asof)
+        paper_outcomes = self.paper_ledger.reconcile(features, self.market_asof)
         reviews = self.position_manager.review(
-            positions, history, earnings, earnings_available
+            positions, history, earnings, earnings_available,
+            self.position_ledger.open_facts(position_ledger),
         )
         allocation_error = None
         try:
@@ -527,6 +550,8 @@ class SP500SwingScanner(LegacyScanner):
             chosen = [{**row, "hypothetical_shares": row["shares"], "shares": 0,
                        "reserved_cash": 0., "planned_risk_dollars": 0.,
                        "allocation_status": "ALLOCATION_DATA_UNAVAILABLE"} for row in chosen]
+        paper_outcomes = self.paper_ledger.register(chosen)
+        candidate_analysis = analyse_candidates(chosen)
         for row in chosen:
             self.log.info(
                 "Candidate %s | %s | score=%s | caution=%s | entry=%.2f | status=%s",
@@ -545,6 +570,7 @@ class SP500SwingScanner(LegacyScanner):
             "other_strategies_research_only": [
                 "PULLBACK", "TRIPLE_RSI", "MACD_STOCHASTIC", "EMA20_REVERSION",
                 "CONSOLIDATION_BREAKOUT",
+                "INVERSE_HEAD_SHOULDERS",
             ],
             "market_data_asof": self.market_asof,
             "run_time_et": self.now.isoformat(),
@@ -563,12 +589,18 @@ class SP500SwingScanner(LegacyScanner):
             "trend_pullback_watchlist_count": len(trend_pullback_watchlist),
             "ema20_reversion_top10_count": len(ema20_reversions),
             "consolidation_breakout_top10_count": len(consolidation_breakouts),
+            "inverse_head_shoulders_top10_count": len(inverse_head_shoulders),
             "consolidation_breakout_near_miss_count": len(consolidation_near_misses),
             "candidate_count": len(chosen),
             "candidate_cautions": sum(bool(r.get("caution")) for r in chosen),
             "downside_watchlist_count": len(downside_watchlist),
             "earnings_calendar_available": earnings_available,
             "position_csv_columns": ["ticker", "entry_price", "shares"],
+            "fill_import_columns": [
+                "ticker", "entry_date", "entry_price", "shares", "initial_stop",
+                "target_1", "target_2", "strategy_id", "exit_policy", "entry_commission",
+            ],
+            "paper_ledger_rows": len(paper_outcomes),
             "common_rejections": dict(rejections),
             "candidate_exclusions": excluded,
             "warnings": self.errors,
@@ -588,6 +620,10 @@ class SP500SwingScanner(LegacyScanner):
             ema20_reversions=ema20_reversions,
             consolidation_breakouts=consolidation_breakouts,
             consolidation_near_misses=consolidation_near_misses,
+            paper_outcomes=paper_outcomes,
+            position_ledger=position_ledger,
+            candidate_analysis=candidate_analysis,
+            inverse_head_shoulders=inverse_head_shoulders,
         )
         candidates = pd.DataFrame(chosen)
         print(f"\nMarket data as of: {self.market_asof}")
@@ -596,6 +632,7 @@ class SP500SwingScanner(LegacyScanner):
             f"Extended breakouts: {len(extended_breakouts)} | "
             f"20-EMA reversion watchlist: {len(ema20_reversions)} | "
             f"Consolidation breakout watchlist: {len(consolidation_breakouts)} | "
+            f"Inverse head-and-shoulders watchlist: {len(inverse_head_shoulders)} | "
             f"Downside/recovery watchlist: {len(downside_watchlist)}"
         )
         columns = ["ticker", "strategy", "technical_score", "research_score",

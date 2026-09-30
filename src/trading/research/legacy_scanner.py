@@ -71,6 +71,9 @@ class ScannerConfig:
     report_root: str = "data/reports/sp500_swing"
     holdings_path: str = "data/portfolio/positions.csv"
     holdings_state_path: str = "data/portfolio/positions_state.json"
+    fills_path: str = "data/portfolio/fills.csv"
+    position_ledger_path: str = "data/portfolio/position_ledger.csv"
+    paper_ledger_path: str = "data/portfolio/paper_ledger.csv"
     log_level: str = "INFO"
     log_file: str = "data/logs/sp500_swing.log"
     log_progress_every: int = 50
@@ -378,10 +381,12 @@ class SP500SwingScanner:
         temp.replace(path)
 
     def review_holdings(self, positions: pd.DataFrame, history: dict[str, pd.DataFrame],
-                        earnings: dict[str, str] | None = None, earnings_available: bool = False) -> pd.DataFrame:
+                        earnings: dict[str, str] | None = None, earnings_available: bool = False,
+                        position_facts: dict[str, dict] | None = None) -> pd.DataFrame:
         """Review existing long positions without changing the holdings CSV."""
         previous, next_states, reviews = self._load_positions_state(), {}, []
         earnings = earnings or {}
+        position_facts = position_facts or {}
         for pos in positions.to_dict("records"):
             ticker, entry, shares = pos["ticker"], float(pos["entry_price"]), int(pos["shares"])
             df, old = history.get(ticker), previous.get(ticker)
@@ -398,9 +403,18 @@ class SP500SwingScanner:
                                 "action": "DATA_UNAVAILABLE_DO_NOT_INFER_HOLD_OR_SELL", "reason": "Missing technical indicators", "asof": self.market_asof})
                 continue
             atr, close = float(last["atr14"]), float(last["Close"])
-            initial_stop = max(.01, entry - self.cfg.stop_atr * atr)
+            facts = position_facts.get(ticker, {})
+            fact_stop = pd.to_numeric(facts.get("initial_stop"), errors="coerce")
+            initial_stop = (float(fact_stop) if pd.notna(fact_stop) and float(fact_stop) > 0
+                            else max(.01, entry - self.cfg.stop_atr * atr))
             compatible = old is not None and np.isclose(float(old.get("entry_price", -1)), entry) and shares <= int(old.get("shares", 0))
-            state = dict(old) if compatible else {"entry_price": entry, "shares": shares, "first_seen": self.market_asof, "last_bar_date": self.market_asof, "tracked_sessions": 1, "initial_stop": initial_stop, "trailing_stop": initial_stop, "highest_close_since_tracking": max(entry, close), "target_1": entry + 1.5 * (entry - initial_stop), "target_2": entry + 2.5 * (entry - initial_stop), "target_1_touched": False, "target_2_touched": False, "stop_breached_on": None}
+            fact_target_1 = pd.to_numeric(facts.get("target_1"), errors="coerce")
+            fact_target_2 = pd.to_numeric(facts.get("target_2"), errors="coerce")
+            fact_date = pd.to_datetime(facts.get("entry_date"), errors="coerce")
+            known_entry_date = (fact_date.date().isoformat()
+                                if pd.notna(fact_date) and fact_date.date().isoformat() <= self.market_asof
+                                else self.market_asof)
+            state = dict(old) if compatible else {"entry_price": entry, "shares": shares, "first_seen": known_entry_date, "last_bar_date": known_entry_date, "tracked_sessions": 1, "initial_stop": initial_stop, "trailing_stop": initial_stop, "highest_close_since_tracking": max(entry, close), "target_1": float(fact_target_1) if pd.notna(fact_target_1) and float(fact_target_1) > entry else entry + 1.5 * (entry - initial_stop), "target_2": float(fact_target_2) if pd.notna(fact_target_2) and float(fact_target_2) > entry else entry + 2.5 * (entry - initial_stop), "target_1_touched": False, "target_2_touched": False, "stop_breached_on": None}
             state["shares"] = shares
             for date, bar in feat.loc[feat.index > pd.Timestamp(state["last_bar_date"])].iterrows():
                 prior_stop = float(state["trailing_stop"])
@@ -440,7 +454,7 @@ class SP500SwingScanner:
                 action, reasons = "HOLD", ["Trend and tracked stop remain intact"]
             next_states[ticker] = state
             reviews.append({"ticker": ticker, "asof": self.market_asof, "entry_price": round(entry, 4), "shares": shares,
-                            "latest_close": round(close, 2), "unrealized_pnl_dollars": round((close - entry) * shares, 2), "unrealized_pnl_pct": round(100 * (close / entry - 1), 2), "initial_stop": round(float(state["initial_stop"]), 2), "trailing_stop": round(stop, 2), "target_1_1p5R": round(float(state["target_1"]), 2), "target_2_2p5R": round(float(state["target_2"]), 2), "tracked_sessions": state["tracked_sessions"], "holding_age": "UNKNOWN_FIRST_SEEN_ONLY", "earnings_date": earnings.get(ticker), "earnings_check": "UPCOMING_WITHIN_BLACKOUT" if ticker in earnings else "NOT_LISTED_VERIFY_IR" if earnings_available else "DATA_UNAVAILABLE_VERIFY_IR", "stop_breached_on": state.get("stop_breached_on"), "action": action, "reason": "; ".join(reasons)})
+                            "latest_close": round(close, 2), "unrealized_pnl_dollars": round((close - entry) * shares, 2), "unrealized_pnl_pct": round(100 * (close / entry - 1), 2), "initial_stop": round(float(state["initial_stop"]), 2), "trailing_stop": round(stop, 2), "target_1_1p5R": round(float(state["target_1"]), 2), "target_2_2p5R": round(float(state["target_2"]), 2), "tracked_sessions": state["tracked_sessions"], "holding_age": "ACTUAL_ENTRY_DATE" if facts.get("source") == "BROKER_FILL_IMPORT" else "UNKNOWN_FIRST_SEEN_ONLY", "position_id": facts.get("position_id"), "position_source": facts.get("source", "UNTRACKED"), "earnings_date": earnings.get(ticker), "earnings_check": "UPCOMING_WITHIN_BLACKOUT" if ticker in earnings else "NOT_LISTED_VERIFY_IR" if earnings_available else "DATA_UNAVAILABLE_VERIFY_IR", "stop_breached_on": state.get("stop_breached_on"), "action": action, "reason": "; ".join(reasons)})
         self._save_positions_state(next_states)
         return pd.DataFrame(reviews)
 

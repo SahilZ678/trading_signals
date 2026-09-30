@@ -21,7 +21,11 @@ class ReportWriter:
              trend_pullbacks: list[dict] | None = None,
              ema20_reversions: list[dict] | None = None,
              consolidation_breakouts: list[dict] | None = None,
-             consolidation_near_misses: list[dict] | None = None) -> Path:
+             consolidation_near_misses: list[dict] | None = None,
+             paper_outcomes: pd.DataFrame | None = None,
+             position_ledger: pd.DataFrame | None = None,
+             candidate_analysis: pd.DataFrame | None = None,
+             inverse_head_shoulders: list[dict] | None = None) -> Path:
         folder = Path(self.cfg.report_root) / str(date)
         folder.mkdir(parents=True, exist_ok=True)
         frames = {
@@ -30,13 +34,17 @@ class ReportWriter:
             Path("research/full_technical_screen.csv"): technical,
             Path("candidates/enriched_shortlist.csv"): pd.DataFrame(enriched),
             Path("candidates/daily_candidates.csv"): pd.DataFrame(candidates),
+            Path("candidates/structured_analysis.csv"): candidate_analysis if candidate_analysis is not None else pd.DataFrame(),
             Path("portfolio/hold_exit_review.csv"): positions_review,
+            Path("portfolio/paper_outcomes.csv"): paper_outcomes if paper_outcomes is not None else pd.DataFrame(),
+            Path("portfolio/position_ledger.csv"): position_ledger if position_ledger is not None else pd.DataFrame(),
             Path("watchlists/pullback_downside_watchlist.csv"): pd.DataFrame(pullback_downside or []),
             Path("watchlists/extended_breakouts_watchlist.csv"): pd.DataFrame(extended_breakouts or []),
             Path("watchlists/breakout_ready_watchlist.csv"): pd.DataFrame(breakout_ready or []),
             Path("watchlists/trend_pullback_watchlist.csv"): pd.DataFrame(trend_pullbacks or []),
             Path("watchlists/ema20_reversion_top10.csv"): pd.DataFrame(ema20_reversions or []),
             Path("watchlists/consolidation_breakout_top10.csv"): pd.DataFrame(consolidation_breakouts or []),
+            Path("watchlists/inverse_head_shoulders_top10.csv"): pd.DataFrame(inverse_head_shoulders or []),
             Path("watchlists/consolidation_breakout_near_misses.csv"): pd.DataFrame(consolidation_near_misses or []),
         }
         # Keep every report machine-readable even when no rows qualify.
@@ -65,6 +73,13 @@ class ReportWriter:
                 "ticker", "strategy", "signal_date", "signal_score", "close",
                 "entry_trigger", "initial_stop", "target_recent_swing_high",
                 "shares", "exit_if_wrong",
+            ],
+            "inverse_head_shoulders_top10.csv": [
+                "ticker", "strategy", "strategy_id", "signal_date", "signal_score",
+                "entry_trigger", "max_entry_price", "initial_stop", "target_1", "target_2",
+                "left_shoulder_date", "head_date", "right_shoulder_date",
+                "neckline_at_breakout", "neckline_at_head", "breakout_volume_multiple",
+                "shares", "status",
             ],
             "consolidation_breakout_top10.csv": [
                 "ticker", "strategy", "signal_date", "signal_score", "close",
