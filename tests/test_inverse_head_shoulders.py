@@ -201,7 +201,8 @@ def test_backtest_enters_only_next_session_and_respects_gap_cap():
     assert engine.run("T", x, InverseHeadShouldersStrategy(), str(x.index[0]), str(x.index[-1])).trades.empty
 
 
-def test_scanner_exports_independent_watchlist(monkeypatch, tmp_path):
+@pytest.mark.parametrize("provisional", [False, True])
+def test_scanner_exports_independent_watchlist(monkeypatch, tmp_path, provisional):
     cfg = ScannerConfig(report_root=str(tmp_path / "reports"),
                         holdings_path=str(tmp_path / "positions.csv"),
                         holdings_state_path=str(tmp_path / "state.json"), log_file="")
@@ -213,6 +214,12 @@ def test_scanner_exports_independent_watchlist(monkeypatch, tmp_path):
         {"ticker": "TEST", "company": "Test", "sector": "Information Technology", "cik": "1"},
     ]))
     monkeypatch.setattr(scanner.market_data, "download", lambda tickers: {"SPY": x, "TEST": x, "XLK": x})
+    scanner.market_data.provisional = provisional
+    if provisional:
+        def unexpected_paper_update(*args):
+            pytest.fail("Provisional reports must not update paper outcomes or proposals")
+        monkeypatch.setattr(scanner.paper_ledger, "reconcile", unexpected_paper_update)
+        monkeypatch.setattr(scanner.paper_ledger, "register", unexpected_paper_update)
     monkeypatch.setattr(scanner.indicator_engine, "calculate_all", lambda data: data)
     monkeypatch.setattr(scanner.research_enricher, "earnings", lambda: ({}, False))
     monkeypatch.setattr(scanner.position_manager, "review", lambda *args: pd.DataFrame())

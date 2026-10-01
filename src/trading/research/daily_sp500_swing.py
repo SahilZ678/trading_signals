@@ -88,6 +88,7 @@ class SP500SwingScanner(LegacyScanner):
 
         self.log.info("[2/8] Downloading daily prices | tickers=%d", len(symbols))
         history = self.market_data.download(symbols)
+        self.provisional_report = self.market_data.provisional
         self.log.info("[3/8] Calculating shared indicators")
         features = self.indicator_engine.calculate_all(history)
         if "SPY" not in features or features["SPY"].empty:
@@ -146,6 +147,7 @@ class SP500SwingScanner(LegacyScanner):
                 "cik": str(stock.cik).zfill(10),
                 "asof": self.market_asof,
                 "close": float(last["Close"]),
+                **self.market_data.price_details.get(stock.ticker, {}),
                 "avg_dollar_volume": float(last["avg_dollar_volume"]),
                 "atr14": float(last["atr14"]),
                 "rsi14": float(last["rsi14"]),
@@ -524,11 +526,17 @@ class SP500SwingScanner(LegacyScanner):
                 self.log.info("Breakout enrichment | %d/%d", i, len(shortlist))
         self.log.info("[7/8] Reconciling paper outcomes and reviewing holdings")
         position_ledger = self.position_ledger.sync(positions, self.market_asof)
-        paper_outcomes = self.paper_ledger.reconcile(features, self.market_asof)
+        paper_outcomes = (self.paper_ledger.load() if self.provisional_report
+                          else self.paper_ledger.reconcile(features, self.market_asof))
         reviews = self.position_manager.review(
             positions, history, earnings, earnings_available,
             self.position_ledger.open_facts(position_ledger),
         )
+        if not reviews.empty:
+            for column in ("price_source", "price_asof", "price_status", "provisional"):
+                reviews[column] = reviews["ticker"].map(
+                    lambda ticker: self.market_data.price_details.get(ticker, {}).get(column)
+                )
         allocation_error = None
         try:
             budget = self.trade_planner.budget_from_holdings(
@@ -550,7 +558,11 @@ class SP500SwingScanner(LegacyScanner):
             chosen = [{**row, "hypothetical_shares": row["shares"], "shares": 0,
                        "reserved_cash": 0., "planned_risk_dollars": 0.,
                        "allocation_status": "ALLOCATION_DATA_UNAVAILABLE"} for row in chosen]
-        paper_outcomes = self.paper_ledger.register(chosen)
+        if self.provisional_report:
+            for row in chosen:
+                row["status"] = "INTRADAY_PROVISIONAL_VERIFY_AT_CLOSE"
+        else:
+            paper_outcomes = self.paper_ledger.register(chosen)
         candidate_analysis = analyse_candidates(chosen)
         for row in chosen:
             self.log.info(
@@ -573,6 +585,10 @@ class SP500SwingScanner(LegacyScanner):
                 "INVERSE_HEAD_SHOULDERS",
             ],
             "market_data_asof": self.market_asof,
+            "price_mode": self.cfg.price_mode,
+            "provisional_report": self.provisional_report,
+            "price_details": self.market_data.price_details,
+            "paper_updates_deferred": self.provisional_report,
             "run_time_et": self.now.isoformat(),
             "market_risk_on": self.market_risk_on,
             "universe_cached": self.universe_cached,
@@ -647,4 +663,7 @@ class SP500SwingScanner(LegacyScanner):
 
 
 if __name__ == "__main__":
-    SP500SwingScanner(ScannerConfig()).run()
+    import argparse
+    parser = argparse.ArgumentParser(description="S&P 500 swing research scanner")
+    parser.add_argument("--price-mode", choices=("latest", "close"), default="latest")
+    SP500SwingScanner(ScannerConfig(price_mode=parser.parse_args().price_mode)).run()

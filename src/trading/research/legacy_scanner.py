@@ -455,7 +455,8 @@ class SP500SwingScanner:
             next_states[ticker] = state
             reviews.append({"ticker": ticker, "asof": self.market_asof, "entry_price": round(entry, 4), "shares": shares,
                             "latest_close": round(close, 2), "unrealized_pnl_dollars": round((close - entry) * shares, 2), "unrealized_pnl_pct": round(100 * (close / entry - 1), 2), "initial_stop": round(float(state["initial_stop"]), 2), "trailing_stop": round(stop, 2), "target_1_1p5R": round(float(state["target_1"]), 2), "target_2_2p5R": round(float(state["target_2"]), 2), "tracked_sessions": state["tracked_sessions"], "holding_age": "ACTUAL_ENTRY_DATE" if facts.get("source") == "BROKER_FILL_IMPORT" else "UNKNOWN_FIRST_SEEN_ONLY", "position_id": facts.get("position_id"), "position_source": facts.get("source", "UNTRACKED"), "earnings_date": earnings.get(ticker), "earnings_check": "UPCOMING_WITHIN_BLACKOUT" if ticker in earnings else "NOT_LISTED_VERIFY_IR" if earnings_available else "DATA_UNAVAILABLE_VERIFY_IR", "stop_breached_on": state.get("stop_breached_on"), "action": action, "reason": "; ".join(reasons)})
-        self._save_positions_state(next_states)
+        if not getattr(self, "provisional_report", False):
+            self._save_positions_state(next_states)
         return pd.DataFrame(reviews)
 
     def _run(self) -> tuple[pd.DataFrame, pd.DataFrame]:

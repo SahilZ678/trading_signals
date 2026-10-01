@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import argparse
 import math
+import json
 
 import matplotlib
 
@@ -156,7 +157,12 @@ def render_daily_brief(report_folder: str | Path, output_path: str | Path | None
     fig = plt.figure(figsize=(12, figure_height), facecolor="#F6F8FB")
     fig.text(.055, .965, "Swing Trading Daily Brief", fontsize=18, fontweight="bold",
              color="#17365D", va="top")
-    fig.text(.055, .935, f"Source report: {report_folder.name}", fontsize=9.5,
+    metadata_path = report_folder / "metadata" / "run_metadata.json"
+    metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
+    label = "PROVISIONAL intraday" if metadata.get("provisional_report") else "Daily prices"
+    spy_details = metadata.get("price_details", {}).get("SPY", {})
+    asof = spy_details.get("price_asof", metadata.get("market_data_asof", report_folder.name))
+    fig.text(.055, .935, f"{label} | SPY as of: {asof} | Source report: {report_folder.name}", fontsize=9.5,
              color="#667085", va="top")
     fig.text(.055, .910,
              "Conditional research plans. Confirm current quotes and issuer event dates before execution.",

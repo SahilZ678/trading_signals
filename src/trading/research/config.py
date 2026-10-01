@@ -5,6 +5,7 @@ from trading.research.legacy_scanner import ScannerConfig as PreviousScannerConf
 
 @dataclass
 class ScannerConfig(PreviousScannerConfig):
+    price_mode: str = "latest"  # latest regular-session snapshot or completed close
     account_equity: float = 50_000.0
     # If omitted, cash is equity minus current marked holdings (no leverage).
     available_cash: float | None = None
@@ -22,6 +23,8 @@ class ScannerConfig(PreviousScannerConfig):
 
     def __post_init__(self):
         import math
+        if self.price_mode not in {"latest", "close"}:
+            raise ValueError("price_mode must be latest or close")
         values = (self.account_equity, self.risk_per_trade, self.max_allocation,
                   self.max_portfolio_risk, self.commission_per_order, self.slippage_fraction)
         if (not all(math.isfinite(v) for v in values) or self.account_equity <= 0

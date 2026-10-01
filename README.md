@@ -1,5 +1,13 @@
 # Daily swing research
 
+| List | What it signals |
+|---|---|
+| Daily candidates / confirmed breakouts | Bullish setups with conditional entry plans |
+| Breakout-ready / consolidation near misses | Setups awaiting confirmation |
+| EMA20 reversion / trend pullbacks | Potential recoveries after a pullback |
+| Extended breakouts | Bullish moves that may already be too stretched |
+| Downside watchlist | Weakness or risk warnings |
+
 Run the daily scanner from the repository root:
 
 ```bash
@@ -9,6 +17,31 @@ PYTHONPATH=src .venv/bin/python -m trading.research.daily_sp500_swing
 Each completed run writes dated CSV reports, the `swing_daily_brief.png`, a
 structured candidate-analysis export, and snapshots of the paper and position
 ledgers under `data/reports/sp500_swing/<date>/`.
+
+The default `--price-mode latest` refreshes regular-session prices using free
+Yahoo Finance one-minute data through the existing `yfinance` integration; no
+API key is required. It combines today's minute bars into daily OHLCV before
+calculating indicators, signals, risk plans, and holding valuations. Historical
+backtests keep their existing data path. This is the latest available bar price,
+not a guaranteed real-time trade quote. Yahoo data can be delayed or unavailable.
+Pre-market and after-hours quotes are excluded; outside the regular-session
+refresh window the scanner uses available daily prices.
+
+CSV rows include `price_source`, `price_asof` (minute bar start in Eastern time
+when available), `price_status`, and `provisional`. The run metadata records
+these details for every loaded ticker. Missing, stale (over 20 minutes), invalid,
+or incomplete intraday responses fall back to daily data with an explicit status.
+The brief shows the benchmark timestamp and whether the report is provisional.
+
+Intraday signals are provisional: session volume is incomplete and close-based
+rules are not confirmed until the session ends. Provisional runs do not register
+paper candidates, reconcile paper outcomes, or save position-monitoring state.
+Run after 4:15 p.m. Eastern for final daily-bar research. To request completed
+daily closes explicitly:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m trading.research.daily_sp500_swing --price-mode close
+```
 
 `data/portfolio/positions.csv` remains a broker-position import with exactly:
 
