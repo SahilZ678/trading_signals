@@ -40,19 +40,26 @@ def _number(row: pd.Series, column: str, default: float | None = None) -> float 
     return float(value) if pd.notna(value) and math.isfinite(float(value)) else default
 
 
-def _plans(frame: pd.DataFrame, *, funded_only: bool, consolidation: bool = False,
+def _plans(frame: pd.DataFrame, *, daily_candidates: bool = False, consolidation: bool = False,
            qualifier: str = "") -> list[BriefPlan]:
     plans = []
     for _, row in frame.iterrows():
         shares = _number(row, "shares", 0)
-        if funded_only and shares <= 0:
-            continue
         entry = _number(row, "entry_trigger")
         stop = _number(row, "initial_stop")
         if entry is None or stop is None:
             continue
         target_1 = _number(row, "measured_move_target" if consolidation else "target_1")
         target_2 = None if consolidation else _number(row, "target_2")
+        row_qualifier = qualifier
+        if daily_candidates:
+            labels = []
+            if ("PROVISIONAL" in str(row.get("status", ""))
+                    or str(row.get("provisional", "")).lower() == "true"):
+                labels.append("provisional")
+            if shares <= 0:
+                labels.append("not allocated")
+            row_qualifier = "; ".join(labels)
         plans.append(BriefPlan(
             ticker=str(row["ticker"]),
             shares=int(shares) if shares and shares > 0 else None,
@@ -61,13 +68,13 @@ def _plans(frame: pd.DataFrame, *, funded_only: bool, consolidation: bool = Fals
             stop=stop,
             target_1=target_1,
             target_2=target_2,
-            qualifier=qualifier,
+            qualifier=row_qualifier,
         ))
     return plans
 
 
 def load_brief_sections(report_folder: str | Path) -> dict[str, list[BriefPlan]]:
-    """Load the three report sections and retain only funded daily entries."""
+    """Show every daily plan, labeling candidates without an allocation."""
     report_folder = Path(report_folder)
     daily = pd.read_csv(report_folder / "candidates" / "daily_candidates.csv")
     consolidation = pd.read_csv(
@@ -75,9 +82,9 @@ def load_brief_sections(report_folder: str | Path) -> dict[str, list[BriefPlan]]
     )
     ema20 = pd.read_csv(report_folder / "watchlists" / "ema20_reversion_top10.csv")
     return {
-        "Daily Candidates": _plans(daily, funded_only=True),
-        "Breakout": _plans(consolidation, funded_only=False, consolidation=True),
-        "EMA20 Reversion": _plans(ema20, funded_only=False, qualifier="hypothetical"),
+        "Daily Candidates": _plans(daily, daily_candidates=True),
+        "Breakout": _plans(consolidation, consolidation=True),
+        "EMA20 Reversion": _plans(ema20, qualifier="hypothetical"),
     }
 
 
@@ -87,7 +94,10 @@ def _price(value: float | None) -> str:
 
 def plan_lines(plan: BriefPlan) -> tuple[str, str, str]:
     """Return the text layout used for every plan card."""
-    suffix = f" ({plan.shares:,}{' ' + plan.qualifier if plan.qualifier else ''})" if plan.shares else ""
+    details = " ".join(filter(None, [
+        f"{plan.shares:,}" if plan.shares else "", plan.qualifier,
+    ]))
+    suffix = f" ({details})" if details else ""
     title = f"{plan.ticker}{suffix}:"
     targets = f"tgt1: {_price(plan.target_1)}"
     if plan.target_2 is not None:

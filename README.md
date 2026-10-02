@@ -18,6 +18,19 @@ Each completed run writes dated CSV reports, the `swing_daily_brief.png`, a
 structured candidate-analysis export, and snapshots of the paper and position
 ledgers under `data/reports/sp500_swing/<date>/`.
 
+Daily candidates include recent news in their CSV and in
+`candidates/structured_analysis.csv`, with a readable companion at
+`candidates/news_analysis.md`: headlines, article summaries and links,
+publication times, source, availability, and topic-based review prompts.
+The scanner uses Finnhub when `FINNHUB_API_KEY` is set and falls back to Yahoo
+Finance news if Finnhub is unavailable. Only dated articles from the last five
+days, up to the scan time, are retained; the latest three appear in the evidence
+packet. Counts describe the provider's returned sample, not exhaustive coverage.
+News analysis flags earnings/guidance, legal/regulatory, deal, analyst and capital
+action topics for review. It is deterministic headline analysis, not an LLM
+summary or a sentiment score, and does not change ranking or allocation.
+Provider failures are explicitly labeled `DATA_UNAVAILABLE`.
+
 The default `--price-mode latest` refreshes regular-session prices using free
 Yahoo Finance one-minute data through the existing `yfinance` integration; no
 API key is required. It combines today's minute bars into daily OHLCV before

@@ -23,6 +23,8 @@ import pandas as pd
 import requests
 import yfinance as yf
 
+from trading.research.news_context import news_context
+
 
 NY = ZoneInfo("America/New_York")
 SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
@@ -310,15 +312,27 @@ class SP500SwingScanner:
                 if previous is not None:
                     result["analyst_change"] = round(current - previous, 3)
                     result["analyst_tilt"] = round(float(np.clip((current - previous) * 10, -5, 5)), 2)
-        news = self._finnhub("/company-news", {"symbol": row["ticker"].replace("-", "."),
-                                                 "from": str(self.now.date() - timedelta(days=5)), "to": str(self.now.date())})
-        if isinstance(news, list):
-            news = sorted((item for item in news if isinstance(item, dict) and int(item.get("datetime", 0) or 0) <= self.now.timestamp()), key=lambda item: item.get("datetime", 0), reverse=True)
-            result["news_count_5d"] = len(news)
-            result["news_headlines"] = " | ".join(str(item.get("headline", "")) for item in news[:3])
-            result["news_urls"] = " | ".join(str(item.get("url", "")) for item in news[:3])
+        result.update(self.company_news(row["ticker"]))
         result["research_score"] = round(float(row["technical_score"]) + float(result["analyst_tilt"]), 2)
         return result
+
+    def company_news(self, ticker: str) -> dict:
+        """Prefer Finnhub; fall back to the existing keyless Yahoo integration."""
+        payload = self._finnhub("/company-news", {"symbol": ticker.replace("-", "."),
+                              "from": str(self.now.date() - timedelta(days=5)), "to": str(self.now.date())})
+        if isinstance(payload, list):
+            return news_context(payload, "FINNHUB", self.now)
+        try:
+            payload = yf.Ticker(ticker).get_news(count=20)
+            if isinstance(payload, list):
+                return news_context(payload, "YAHOO", self.now)
+        except Exception as exc:
+            # News is optional; provider failure must not discard a technical setup.
+            self.errors.append(f"Yahoo news {ticker}: {type(exc).__name__}")
+            self.log.debug("Yahoo news failed | ticker=%s | error=%s", ticker, type(exc).__name__)
+        return {"news_status": "DATA_UNAVAILABLE", "news_source": "",
+                "news_asof": self.now.isoformat(), "news_count_5d": None,
+                "news_headlines": "", "news_urls": "", "news_articles": "[]"}
 
     def proposed_trade(self, row: dict, setup_type: str = "BREAKOUT") -> dict | None:
         atr = float(row.get("atr14", np.nan))

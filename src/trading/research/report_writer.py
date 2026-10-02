@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from trading.research.daily_brief import render_daily_brief
+from trading.research.candidate_analysis import write_news_report
 
 
 class ReportWriter:
@@ -107,6 +108,7 @@ class ReportWriter:
             output_path = folder / relative_path
             output_path.parent.mkdir(parents=True, exist_ok=True)
             frame.to_csv(output_path, index=False)
+        write_news_report(candidates, folder / "candidates" / "news_analysis.md")
         metadata_path = folder / "metadata" / "run_metadata.json"
         metadata_path.parent.mkdir(parents=True, exist_ok=True)
         metadata_path.write_text(
